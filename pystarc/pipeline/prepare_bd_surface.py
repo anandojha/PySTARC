@@ -243,6 +243,8 @@ def _col8(v: float) -> str:
         if s[0] == " ":
             break
         s = f"{v:8.{d}f}"
+    if not s.startswith(" "):
+        s = " " + s
     return s
 
 
@@ -258,14 +260,16 @@ class PQRAtom:
     z: float
     charge: float
     radius: float
-    record: str = "HETATM"
+    record: str = "ATOM"
 
     def to_pqr_line(self) -> str:
-        # Write every atom as a HETATM record. The non-standard residues used
-        # here would otherwise trip up downstream parsers.
+        # Write ATOM with spaces between adjacent fields. APBS parses PQR lines
+        # by whitespace and drops merged tokens.
+        name = (self.name or "").strip() or "X"
+        resname = (self.resname or "").strip() or "UNK"
         return (
-            f"HETATM{self.serial:5d} {self.name:<4s} {self.resname:<4s}"
-            f"{self.resid:5d}    {self.x:8.3f}{_col8(self.y)}{_col8(self.z)}"
+            f"ATOM  {self.serial:5d} {name:<4s} {resname:<4s} "
+            f"{self.resid:4d}    {self.x:8.3f}{_col8(self.y)}{_col8(self.z)}"
             f"  {self.charge:7.4f}  {self.radius:6.4f}\n"
         )
 
@@ -382,7 +386,7 @@ def inject_gho(atoms: List[PQRAtom]) -> List[PQRAtom]:
             z=0.0,
             charge=0.0,
             radius=0.0,
-            record="HETATM",
+            record="ATOM",
         )
     )
     return atoms

@@ -31,6 +31,27 @@ from pystarc.structures.molecules import Atom, Molecule
 from dataclasses import dataclass
 from typing import List, Optional
 from pathlib import Path
+import math
+import re
+
+_GLUED_NEG_FLOAT_RE = re.compile(r"(?<=\d)(?=-\d+\.\d+)")
+_GLUED_NEG_NUM_RE = re.compile(
+    r"(?<=\d)(?=-(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)"
+)
+_GLUED_RES_RESID_RE = re.compile(r"^([A-Za-z][A-Za-z0-9]{2,3}?)(-?\d{4,})$")
+_GLUED_RES_CHAIN_RESID_RE = re.compile(
+    r"^([A-Za-z][A-Za-z0-9]{2,3}?)([A-Za-z])(-?\d{4,})$"
+)
+
+
+def _match_record_type(line: str) -> Optional[str]:
+    """Return 'HETATM' or 'ATOM' when line begins with a valid record tag."""
+    for rec in ("HETATM", "ATOM"):
+        if line.startswith(rec):
+            rest = line[len(rec) :]
+            if not rest or rest[0].isspace() or rest[0].isdigit():
+                return rec
+    return None
 
 
 # The public data type returned by the parser.
@@ -77,11 +98,8 @@ def parse_pqr_records(path: str | Path) -> List[PQRRecord]:
                 continue
             if stripped.startswith("REMARK") or stripped.startswith("END"):
                 continue
-            if line.startswith("HETATM"):
-                record_type = "HETATM"
-            elif line.startswith("ATOM"):
-                record_type = "ATOM"
-            else:
+            record_type = _match_record_type(line)
+            if record_type is None:
                 continue
             rec = _parse_strict(line, record_type)
             if rec is None:
@@ -92,26 +110,51 @@ def parse_pqr_records(path: str | Path) -> List[PQRRecord]:
 
 
 # Strict parser based on the fixed PDB column positions.
-def _parse_strict(line: str, record_type: str) -> Optional[PQRRecord]:
-    """Parse one PQR line using the fixed PDB column positions.
+def _coord_boundary_split(left_field: str, right_field: str) -> bool:
+    """True when one coordinate crosses the boundary between two 8-char slices."""
+    if not left_field or not right_field:
+        return False
+    left, right = left_field[-1], right_field[0]
+    if not ((left.isdigit() or left == ".") and (right.isdigit() or right == ".")):
+        return False
+    return not ("." in left_field and "." in right_field)
 
-    This reads each field from its standard PDB column range and returns None if
-    the line is too short, if a coordinate field runs past its columns (a
-    character in column 30 or 55, as in files written with free spacing), or
-    if any numeric field fails to convert, which lets the caller fall back to
-    the whitespace parser.
+
+def _parse_strict(line: str, record_type: str) -> Optional[PQRRecord]:
+    """Parse one PQR line from fixed PDB column ranges.
+
+    Returns None when the line is short, any column boundary moves from
+    overflowed serials, residue numbers, or coordinates, or a numeric field
+    fails to convert.
     """
-    if len(line) < 54 or line[29:30].strip() or line[54:55].strip():
+    if (
+        len(line) < 54
+        or (record_type == "ATOM" and line[4:6].strip())
+        or line[11:12].strip()
+        or line[26:27].isdigit()
+        or line[27:30].strip()
+        or line[54:55].strip()
+    ):
+        return None
+    if line[21:22].strip() and (line[21] == "-" or line[21].isdigit()):
+        if not line[22:23].isspace() and _is_int(line[21:26].strip()):
+            return None
+    xs, ys, zs = line[30:38], line[38:46], line[46:54]
+    if _coord_boundary_split(xs, ys) or _coord_boundary_split(ys, zs):
         return None
     try:
         serial = int(line[6:11])
         name = line[12:16].strip()
         resname = line[16:21].strip()
+        if not name or not resname:
+            return None
         chain = line[21:22].strip()
         resid = int(line[22:26])
-        x = float(line[30:38])
-        y = float(line[38:46])
-        z = float(line[46:54])
+        if len(xs.split()) != 1 or len(ys.split()) != 1 or len(zs.split()) != 1:
+            return None
+        x = float(xs)
+        y = float(ys)
+        z = float(zs)
         tail = line[54:].split()
         if len(tail) < 2:
             return None
@@ -136,40 +179,58 @@ def _parse_strict(line: str, record_type: str) -> Optional[PQRRecord]:
         return None
 
 
-# Whitespace fallback parser used when strict column parsing fails.
+# Whitespace fallback parser for lines outside fixed PDB columns.
 def _parse_whitespace(line: str, record_type: str) -> Optional[PQRRecord]:
-    """Parse one PQR line by splitting on whitespace and detecting the chain.
-
-    This is the fallback for lines whose columns do not line up with the PDB
-    specification, for example when collapsed spacing merges adjacent numeric
-    fields. The chain column is detected from the structure of the residue and
-    coordinate tokens rather than from whether the fifth token alone looks
-    numeric, which keeps numeric chain identifiers from being misread as the
-    residue index. After the optional chain the layout is fixed as resid, x, y,
-    z, charge, radius, with resid an integer and the coordinates floating point
-    values that always carry a decimal point. A chain column is therefore
-    present when the sixth token is an integer residue index, regardless of
-    whether the fifth token is alphabetic or numeric. No chain is present when
-    the fifth token is the integer residue index and the sixth token is the x
-    coordinate, which is not an integer. The remaining fields are read relative
-    to the resulting offset.
-    """
+    """Parse one PQR line by splitting on whitespace and parsing an optional chain column."""
     parts = line.split()
+    if not parts:
+        return None
+    if parts[0].startswith(record_type) and len(parts[0]) > len(record_type):
+        suffix = parts[0][len(record_type) :]
+        if suffix.isdigit():
+            parts = [record_type, suffix] + parts[1:]
+    if parts[0] != record_type:
+        return None
+    if len(parts) > 3:
+        tail_parts: List[str] = list(_GLUED_NEG_FLOAT_RE.split(parts[3]))
+        for tok in parts[4:]:
+            tail_parts.extend(_GLUED_NEG_NUM_RE.split(tok))
+        parts = parts[:3] + tail_parts
+    # Split resname merged with resid (or resname+chain+resid) when 5 numeric fields sit at parts[4:9].
+    if (
+        len(parts) in (9, 10)
+        and all(_is_finite_float(p) for p in parts[4:9])
+        and (len(parts) == 9 or not _is_finite_float(parts[9]))
+    ):
+        m_rcr = _GLUED_RES_CHAIN_RESID_RE.match(parts[3])
+        m_rr = _GLUED_RES_RESID_RE.match(parts[3])
+        if m_rr is not None:
+            parts = parts[:3] + [m_rr.group(1), m_rr.group(2)] + parts[4:]
+        elif m_rcr is not None:
+            parts = (
+                parts[:3]
+                + [m_rcr.group(1), m_rcr.group(2), m_rcr.group(3)]
+                + parts[4:]
+            )
+    # Split chain letter merged with resid (e.g. A10005) when 5 numeric fields sit at parts[5:10].
+    if (
+        len(parts) in (10, 11)
+        and all(_is_finite_float(p) for p in parts[5:10])
+        and (len(parts) == 10 or not _is_finite_float(parts[10]))
+        and not _is_int(parts[4])
+        and len(parts[4]) >= 2
+        and parts[4][0].isalpha()
+        and _is_int(parts[4][1:])
+    ):
+        parts = parts[:4] + [parts[4][0], parts[4][1:]] + parts[5:]
     if len(parts) < 10:
         return None
-    # Rescue a chain-bearing line whose residue index abuts the following
-    # (often negative) coordinate and collapses two fields into one token, e.g.
-    # "... A 603-12.345 6.789 ...". Splitting the leading integer off restores
-    # the 11-token chain layout instead of silently dropping the atom.
-    if len(parts) == 10 and not _is_int(parts[4]) and not _is_int(parts[5]):
-        s = parts[5]
-        j = 0
-        while j < len(s) and s[j].isdigit():
-            j += 1
-        if 0 < j < len(s):
-            parts = parts[:5] + [s[:j], s[j:]] + parts[6:]
     try:
-        if len(parts) >= 11 and _is_int(parts[5]):
+        if (
+            len(parts) >= 11
+            and _is_int(parts[5])
+            and all(_is_finite_float(p) for p in parts[6:11])
+        ):
             chain = parts[4]
             resid = int(parts[5])
             off = 6
@@ -215,6 +276,20 @@ def _is_int(s: str) -> bool:
         return False
 
 
+def _is_finite_float(s: str) -> bool:
+    """Return True when the string converts to a finite float."""
+    try:
+        return math.isfinite(float(s))
+    except ValueError:
+        return False
+
+
+def _sep_coord(v: float) -> str:
+    """Format a coordinate with at least one leading space."""
+    s = f"{v:8.3f}"
+    return s if s.startswith(" ") else " " + s
+
+
 # Backward-compatible parser that returns a Molecule.
 def parse_pqr(path: str | Path) -> Molecule:
     """Parse a PQR file into a Molecule.
@@ -255,12 +330,12 @@ def write_pqr(mol: Molecule, path: str | Path) -> None:
     with open(path, "w") as fh:
         fh.write(f"REMARK  Generated by PySTARC  molecule={mol.name}\n")
         for i, a in enumerate(mol.atoms):
-            name = a.name if a.name else "X"
-            resname = a.residue_name if a.residue_name else "UNK"
+            name = (a.name or "").strip() or "X"
+            resname = (a.residue_name or "").strip() or "UNK"
             fh.write(
                 f"ATOM  {i+1:5d} {name:<4s} {resname:<4s} "
                 f"{a.residue_index:4d}    "
-                f"{a.x:8.3f}{a.y:8.3f}{a.z:8.3f}  "
+                f"{a.x:8.3f}{_sep_coord(a.y)}{_sep_coord(a.z)}  "
                 f"{a.charge:7.4f} {a.radius:6.4f}\n"
             )
         fh.write("END\n")

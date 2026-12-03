@@ -54,26 +54,85 @@ import hashlib
 import shutil
 import json
 import math
+import re
 
-GRID_FORMAT = 2
+GRID_FORMAT = 3
+
+_APBS_PQR_ATOM_COUNT_RE = re.compile(
+    r"Reading PQR-format atom data[^\n]*\r?\n\s*(\d+)\s+atoms?\s*$",
+    re.MULTILINE,
+)
+_APBS_ATOM_COUNT_RE = re.compile(r"^\s*(\d+)\s+atoms?\s*$", re.MULTILINE)
 
 
 def _is_ghost_line(line: str) -> bool:
-    if not line.startswith(("ATOM", "HETATM")):
+    from pystarc.structures.pqr_io import _match_record_type
+
+    rec = _match_record_type(line)
+    if rec is None:
         return False
-    col = line[12:16].strip().upper() if len(line) >= 16 else ""
-    if col in GHOST_NAMES:
-        return True
     parts = line.split()
-    return len(parts) >= 3 and parts[2].upper() in GHOST_NAMES
+    if parts and parts[0].startswith(rec) and len(parts[0]) > len(rec):
+        suffix = parts[0][len(rec) :]
+        if suffix.isdigit():
+            parts = [rec, suffix] + parts[1:]
+    if len(parts) >= 3 and parts[2].upper() in GHOST_NAMES:
+        return True
+    fixed = len(line) >= 16 and not line[11:12].strip()
+    if rec == "ATOM":
+        fixed = fixed and not line[4:6].strip()
+    if fixed:
+        return line[12:16].strip().upper() in GHOST_NAMES
+    return False
+
+
+def _prepare_apbs_pqr(pqr_path: Path) -> Tuple[bytes, int]:
+    from pystarc.structures.pqr_io import _match_record_type, parse_pqr_records
+
+    raw_lines = Path(pqr_path).read_text(encoding="utf-8", errors="replace").splitlines()
+    raw_total = sum(1 for line in raw_lines if _match_record_type(line) is not None)
+    all_records = parse_pqr_records(pqr_path)
+    if len(all_records) != raw_total:
+        raise RuntimeError(
+            f"Parsed {len(all_records)} atom records from {pqr_path}, "
+            f"found {raw_total} ATOM/HETATM lines."
+        )
+    records = [
+        r for r in all_records if r.name.strip().upper() not in GHOST_NAMES
+    ]
+    out = []
+    for r in records:
+        name = "".join(r.name.split()) or "X"
+        resname = "".join(r.resname.split()) or "UNK"
+        out.append(
+            f"ATOM {r.serial} {name} {resname} {r.resid} "
+            f"{r.x:.6f} {r.y:.6f} {r.z:.6f} {r.charge:.6f} {r.radius:.6f}\n"
+        )
+    out.append("END\n")
+    return "".join(out).encode("utf-8"), len(records)
 
 
 def _strip_ghost_pqr_bytes(pqr_path: Path) -> bytes:
-    raw = Path(pqr_path).read_bytes()
-    text = raw.decode("utf-8", errors="replace")
-    lines = text.splitlines(keepends=True)
-    kept = [l for l in lines if not _is_ghost_line(l)]
-    return raw if len(kept) == len(lines) else "".join(kept).encode("utf-8")
+    data, _ = _prepare_apbs_pqr(pqr_path)
+    return data
+
+
+def _check_apbs_atom_count(
+    stdout: str, expected: int, step: str, pqr_path: Path
+) -> int:
+    m = _APBS_PQR_ATOM_COUNT_RE.search(stdout) or _APBS_ATOM_COUNT_RE.search(stdout)
+    if m is None:
+        raise RuntimeError(
+            f"APBS step '{step}' did not print a parsed atom count for "
+            f"{pqr_path} (expected {expected} physical atoms)."
+        )
+    parsed = int(m.group(1))
+    if parsed != expected:
+        raise RuntimeError(
+            f"APBS step '{step}' parsed {parsed} atoms from {pqr_path}, "
+            f"expected {expected} physical atoms."
+        )
+    return parsed
 
 
 def _grid_key(pqr_path: Path, settings: dict) -> str:
@@ -548,7 +607,8 @@ def run_apbs(
             continue
         print(f"  [4] APBS - {mol_name} {label} (2-level) ...")
         apbs_pqr = work_dir / f"_apbs_{mol_name}.pqr"
-        apbs_pqr.write_bytes(_strip_ghost_pqr_bytes(pqr_path))
+        apbs_bytes, n_physical = _prepare_apbs_pqr(pqr_path)
+        apbs_pqr.write_bytes(apbs_bytes)
         try:
             # Coarse level (level 0), which has no previous DX to read.
             inp0 = _write_apbs_input(
@@ -567,11 +627,13 @@ def run_apbs(
                 ion_radius_pos=ion_radius_pos,
                 ion_radius_neg=ion_radius_neg,
             )
-            _run(
+            step0 = f"apbs-{mol_name}-{'born' if is_born else 'elec'}-coarse"
+            res0 = _run(
                 ["apbs", inp0.name],
                 cwd=work_dir,
-                step=f"apbs-{mol_name}-{'born' if is_born else 'elec'}-coarse",
+                step=step0,
             )
+            _check_apbs_atom_count(res0.stdout, n_physical, step0, pqr_path)
             dx0 = work_dir / f"{mol_name}0{suffix}.dx"
             if not dx0.exists():
                 raise RuntimeError(f"Expected {dx0} not found after APBS")
@@ -596,11 +658,13 @@ def run_apbs(
                 ion_radius_pos=ion_radius_pos,
                 ion_radius_neg=ion_radius_neg,
             )
-            _run(
+            step1 = f"apbs-{mol_name}-{'born' if is_born else 'elec'}-fine"
+            res1 = _run(
                 ["apbs", inp1.name],
                 cwd=work_dir,
-                step=f"apbs-{mol_name}-{'born' if is_born else 'elec'}-fine",
+                step=step1,
             )
+            _check_apbs_atom_count(res1.stdout, n_physical, step1, pqr_path)
             dx1 = work_dir / f"{mol_name}1{suffix}.dx"
             if not dx1.exists():
                 raise RuntimeError(f"Expected {dx1} not found after APBS")

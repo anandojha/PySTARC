@@ -107,6 +107,16 @@ def poses(ligand_pqr: str | Path, cen: np.ndarray, quat: np.ndarray) -> np.ndarr
     return out
 
 
+def _pdb_coord(v: float) -> str:
+    """Format one coordinate in eight PDB columns without overflowing."""
+    s = f"{v:8.3f}"
+    for d in (2, 1, 0):
+        if len(s) <= 8:
+            break
+        s = f"{v:8.{d}f}"
+    return s
+
+
 def write_fhpd(
     bd_sims: str | Path,
     out_dir: str | Path | None = None,
@@ -155,17 +165,21 @@ def write_fhpd(
                 fh.write(f"MODEL     {i + 1:4d}\n")
                 fh.write(f"REMARK  traj_id {traj[i]}  step {step[i]}\n")
                 for j, (a, xyz) in enumerate(zip(mol.atoms, coords[i])):
-                    name = a.name if a.name else "X"
-                    resname = a.residue_name if a.residue_name else "UNK"
+                    name = ((a.name or "").strip() or "X")[:4]
+                    resname = ((a.residue_name or "").strip() or "UNK")[:3]
+                    chain = ((a.chain or "").strip() or "A")[0]
+                    serial = (j % 99999) + 1
+                    resid = a.residue_index
+                    if resid > 9999 or resid < -999:
+                        resid = ((resid - 1) % 9999) + 1
                     # PDB is fixed column, not whitespace separated. Serial is
                     # 7-11, atom name 13-16, altLoc 17 and blank, resName 18-20,
                     # chain 22, resSeq 23-26, then coordinates at 31-38, 39-46
-                    # and 47-54. Dropping the blank altLoc shifts every
-                    # coordinate one column left and a strict parser misreads it.
+                    # and 47-54. Capping widths preserves PDB column alignment.
                     fh.write(
-                        f"HETATM{j + 1:5d} {name:<4s} {resname:>3s} A"
-                        f"{a.residue_index:4d}    "
-                        f"{xyz[0]:8.3f}{xyz[1]:8.3f}{xyz[2]:8.3f}"
+                        f"ATOM  {serial:5d} {name:<4s} {resname:>3s} {chain}"
+                        f"{resid:4d}    "
+                        f"{_pdb_coord(xyz[0])}{_pdb_coord(xyz[1])}{_pdb_coord(xyz[2])}"
                         f"  1.00  0.00\n"
                     )
                 fh.write("ENDMDL\n")
