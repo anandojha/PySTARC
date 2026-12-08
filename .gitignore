@@ -1,0 +1,23 @@
+__pycache__/
+*.pyc
+bd_sims/
+build/
+*.egg-info/
+.DS_Store
+*.swp
+_full.rst7
+_grid_gen.xml
+slurm-*.out
+*.log
+*.cache
+summary.txt
+FETCH_HEAD
+.coverage
+
+# BD output directories with variant naming (preserved diagnostic runs)
+bd_sims_*/
+
+# Build artifacts (CI builds from source, not from committed wheel)
+dist/
+.ipynb_checkpoints/
+scripts/**/prepared/
