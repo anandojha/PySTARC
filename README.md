@@ -17,7 +17,6 @@ GPU-accelerated rigid body and flexible chain Brownian dynamics simulations for 
 
 [![CI](https://github.com/multiscale-kinetics/PySTARC/actions/workflows/ci.yml/badge.svg)](https://github.com/multiscale-kinetics/PySTARC/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/multiscale-kinetics/PySTARC/graph/badge.svg)](https://codecov.io/gh/multiscale-kinetics/PySTARC)
-[![CodeFactor](https://www.codefactor.io/repository/github/multiscale-kinetics/pystarc/badge)](https://www.codefactor.io/repository/github/multiscale-kinetics/pystarc)
 
 [![PyPI](https://img.shields.io/pypi/v/pystarc.svg)](https://pypi.org/project/pystarc/)
 [![Downloads](https://img.shields.io/pypi/dm/pystarc.svg)](https://pypi.org/project/pystarc/)
