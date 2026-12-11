@@ -7,7 +7,7 @@ This tutorial computes the bimolecular association rate constant $k_{\mathrm{on}
 PySTARC rigid-body GPU execution requires Linux with an NVIDIA GPU and a driver supporting CUDA 12 or newer.
 
 ```bash
-git clone https://github.com/anandojha/PySTARC.git
+git clone https://github.com/multiscale-kinetics/PySTARC.git
 cd PySTARC
 bash install.sh
 conda activate PySTARC

@@ -15,9 +15,9 @@ GPU-accelerated rigid body and flexible chain Brownian dynamics simulations for 
 
 <br>
 
-[![CI](https://github.com/anandojha/PySTARC/actions/workflows/ci.yml/badge.svg)](https://github.com/anandojha/PySTARC/actions/workflows/ci.yml)
-[![codecov](https://codecov.io/gh/anandojha/PySTARC/graph/badge.svg)](https://codecov.io/gh/anandojha/PySTARC)
-[![CodeFactor](https://www.codefactor.io/repository/github/anandojha/pystarc/badge)](https://www.codefactor.io/repository/github/anandojha/pystarc)
+[![CI](https://github.com/multiscale-kinetics/PySTARC/actions/workflows/ci.yml/badge.svg)](https://github.com/multiscale-kinetics/PySTARC/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/multiscale-kinetics/PySTARC/graph/badge.svg)](https://codecov.io/gh/multiscale-kinetics/PySTARC)
+[![CodeFactor](https://www.codefactor.io/repository/github/multiscale-kinetics/pystarc/badge)](https://www.codefactor.io/repository/github/multiscale-kinetics/pystarc)
 
 [![PyPI](https://img.shields.io/pypi/v/pystarc.svg)](https://pypi.org/project/pystarc/)
 [![Downloads](https://img.shields.io/pypi/dm/pystarc.svg)](https://pypi.org/project/pystarc/)
@@ -26,8 +26,8 @@ GPU-accelerated rigid body and flexible chain Brownian dynamics simulations for 
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
-[![Dependabot](https://img.shields.io/badge/dependabot-enabled-blue.svg?logo=dependabot)](https://github.com/anandojha/PySTARC/network/updates)
-[![Lines of Code](https://img.shields.io/badge/lines_of_code-60k-blue.svg)](https://github.com/anandojha/PySTARC)
+[![Dependabot](https://img.shields.io/badge/dependabot-enabled-blue.svg?logo=dependabot)](https://github.com/multiscale-kinetics/PySTARC/network/updates)
+[![Lines of Code](https://img.shields.io/badge/lines_of_code-60k-blue.svg)](https://github.com/multiscale-kinetics/PySTARC)
 
 </div>
 
@@ -48,7 +48,7 @@ PySTARC computes the bimolecular association rate constants by implementing rigi
 **GPU (Linux / HPC GPU node):**
 
 ```bash
-git clone https://github.com/anandojha/PySTARC.git
+git clone https://github.com/multiscale-kinetics/PySTARC.git
 cd PySTARC
 bash install.sh
 ```
@@ -58,7 +58,7 @@ bash install.sh
 **CPU (flexible chain BD):**
 
 ```bash
-git clone https://github.com/anandojha/PySTARC.git
+git clone https://github.com/multiscale-kinetics/PySTARC.git
 cd PySTARC
 conda create -n PySTARC python=3.11 -y
 conda activate PySTARC
